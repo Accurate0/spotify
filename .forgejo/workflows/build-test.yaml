@@ -42,8 +42,15 @@ jobs:
   test:
     name: test
     runs-on: docker
+    services:
+      db:
+        image: postgres:19@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e
+        env:
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: spotify
+        options: --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 5s --health-retries 30
     env:
-      POSTGRES_CONTAINER: spotify-postgres-${{ github.run_id }}-${{ github.run_attempt }}
+      DATABASE_URL: postgres://postgres:test@db:5432/spotify
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_BUILD_JOBS: "1"
     steps:
@@ -56,27 +63,6 @@ jobs:
       - uses: https://github.com/Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           cache-on-failure: true
-
-      - name: Start the database
-        run: |
-          docker rm -f "$POSTGRES_CONTAINER" 2>/dev/null || true
-          docker run -d --name "$POSTGRES_CONTAINER" \
-            -p 5432 \
-            -e POSTGRES_PASSWORD=test \
-            -e POSTGRES_DB=spotify \
-            postgres:19@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e
-
-          port=$(docker port "$POSTGRES_CONTAINER" 5432/tcp | head -1 | sed 's/.*://')
-          echo "DATABASE_URL=postgres://postgres:test@localhost:${port}/spotify" >> "$GITHUB_ENV"
-
-          for _ in $(seq 1 60); do
-            docker exec "$POSTGRES_CONTAINER" pg_isready -h 127.0.0.1 -U postgres && exit 0
-            sleep 2
-          done
-
-          echo "database did not become ready" >&2
-          docker logs "$POSTGRES_CONTAINER" >&2
-          exit 1
 
       - name: Install cargo-binstall
         uses: https://github.com/cargo-bins/cargo-binstall@5885714d0a40a14b2535c6ffc051fd8e49aa9665 # v1.27.0
@@ -95,10 +81,6 @@ jobs:
 
       # Includes the check that schema.graphql matches the server's SDL.
       - run: cargo test --workspace
-
-      - name: Remove the database
-        if: always()
-        run: docker rm -f "$POSTGRES_CONTAINER" || true
 
   web:
     name: web

@@ -4,10 +4,7 @@ import { UserManager, WebStorageStateStore, type User } from "oidc-client-ts";
 // API validates the access token's audience.
 const AUTHORITY = "https://idm.anurag.sh/oauth2/openid/spotify";
 const CLIENT_ID = "spotify";
-// The subgraph's scopes are Kanidm supplementary scope maps: a token only carries one the client
-// asks for, and the router's passport passes on just those. The web only reads.
-const API_SCOPES = ["spotify:history:read"];
-const SCOPE = ["openid", "email", "profile", "groups", ...API_SCOPES].join(" ");
+const SCOPE = "openid email profile groups";
 
 // Local development runs the API with AUTH_DISABLED, so skip the Kanidm round-trip. Set
 // VITE_AUTH_DISABLED=true to do the same in a production build.
@@ -71,20 +68,13 @@ export async function signInAgain(): Promise<never> {
   return new Promise<never>(() => {});
 }
 
-// Tokens from before a scope was added lack it, and refreshing keeps the old scopes.
-function hasApiScopes(user: User): boolean {
-  const granted = new Set(user.scope?.split(" "));
-  return API_SCOPES.every((scope) => granted.has(scope));
-}
-
 // Resolves once a valid access token is held (immediately when auth is disabled), driving
 // the redirect flow when needed.
 export async function ensureAuthenticated(): Promise<void> {
   if (!userManager || window.location.pathname === SIGNED_OUT_PATH) return;
 
   const params = new URLSearchParams(window.location.search);
-  const callback = window.location.pathname === "/callback" && params.has("code");
-  if (callback) {
+  if (window.location.pathname === "/callback" && params.has("code")) {
     try {
       currentUser = await userManager.signinRedirectCallback();
     } catch (e) {
@@ -99,9 +89,7 @@ export async function ensureAuthenticated(): Promise<void> {
   }
 
   currentUser = currentUser ?? (await userManager.getUser());
-  // A fresh sign-in is taken as is, so a token Kanidm keeps the scope from can't loop.
-  const stale = currentUser && !callback && !hasApiScopes(currentUser);
-  if (!currentUser || currentUser.expired || stale) {
+  if (!currentUser || currentUser.expired) {
     await userManager.signinRedirect();
     // signinRedirect navigates away; never resolve.
     return new Promise<never>(() => {});

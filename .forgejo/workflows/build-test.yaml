@@ -1,0 +1,122 @@
+name: Build and test
+
+on:
+  workflow_dispatch:
+  workflow_call:
+  pull_request:
+  push:
+    branches:
+      - main
+    paths:
+      - crates/**
+      - .sqlx/**
+      - schema.graphql
+      - Cargo.toml
+      - Cargo.lock
+      - web/**
+      - .forgejo/workflows/build-test.yaml
+
+env:
+  CARGO_TERM_COLOR: always
+  SQLX_OFFLINE: "true"
+
+jobs:
+  lint:
+    name: fmt + clippy
+    runs-on: docker
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Install build dependencies
+        run: |
+          apt-get update -y
+          apt-get install -y pkg-config cmake gcc
+      - uses: https://github.com/dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          components: rustfmt, clippy
+      - uses: https://github.com/Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          cache-on-failure: true
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+
+  test:
+    name: test
+    runs-on: docker
+    env:
+      POSTGRES_CONTAINER: spotify-postgres-${{ github.run_id }}-${{ github.run_attempt }}
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_BUILD_JOBS: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Install build dependencies
+        run: |
+          apt-get update -y
+          apt-get install -y pkg-config cmake gcc
+      - uses: https://github.com/dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: https://github.com/Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          cache-on-failure: true
+
+      - name: Start the database
+        run: |
+          docker rm -f "$POSTGRES_CONTAINER" 2>/dev/null || true
+          docker run -d --name "$POSTGRES_CONTAINER" \
+            -p 5432 \
+            -e POSTGRES_PASSWORD=test \
+            -e POSTGRES_DB=spotify \
+            postgres:19@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e
+
+          port=$(docker port "$POSTGRES_CONTAINER" 5432/tcp | head -1 | sed 's/.*://')
+          echo "DATABASE_URL=postgres://postgres:test@localhost:${port}/spotify" >> "$GITHUB_ENV"
+
+          for _ in $(seq 1 60); do
+            docker exec "$POSTGRES_CONTAINER" pg_isready -h 127.0.0.1 -U postgres && exit 0
+            sleep 2
+          done
+
+          echo "database did not become ready" >&2
+          docker logs "$POSTGRES_CONTAINER" >&2
+          exit 1
+
+      - name: Install cargo-binstall
+        uses: https://github.com/cargo-bins/cargo-binstall@5885714d0a40a14b2535c6ffc051fd8e49aa9665 # v1.27.0
+
+      - name: Install sqlx-cli
+        run: cargo binstall --no-confirm --locked --disable-strategies compile sqlx-cli@0.9.1
+        env:
+          GITHUB_TOKEN: ""
+
+      - name: Check the offline query cache matches the schema
+        env:
+          SQLX_OFFLINE: "false"
+        run: |
+          cargo sqlx migrate run --source crates/server/migrations
+          cargo sqlx prepare --workspace --check -- --all-targets
+
+      # Includes the check that schema.graphql matches the server's SDL.
+      - run: cargo test --workspace
+
+      - name: Remove the database
+        if: always()
+        run: docker rm -f "$POSTGRES_CONTAINER" || true
+
+  web:
+    name: web
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "24.22.1"
+          cache: "pnpm"
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      # relay-compiler --validate fails if committed artifacts are stale.
+      - run: pnpm build

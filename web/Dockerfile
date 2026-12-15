@@ -1,5 +1,5 @@
 # Build context is the repository root: relay-compiler reads ../schema.graphql.
-FROM node:26.12.1-slim AS builder
+FROM node:26.15.0-slim AS builder
 RUN npm install -g corepack@0.36.0 && corepack enable
 WORKDIR /app/web
 

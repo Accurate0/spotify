@@ -44,7 +44,7 @@ jobs:
     runs-on: docker
     services:
       db:
-        image: postgres:19@sha256:ffa9a6909478743bc0d0ad74a0540bba05b2986730665aa4ad8b092ec0422553
+        image: postgres:19@sha256:a3b48114862b375a73475637947e96ac529f8833eb805f85e9b3c7257e5f03e8
         env:
           POSTGRES_PASSWORD: test
           POSTGRES_DB: spotify
@@ -65,7 +65,7 @@ jobs:
           cache-on-failure: true
 
       - name: Install cargo-binstall
-        uses: https://github.com/cargo-bins/cargo-binstall@61bf47cba4e290bf1ba43faad383b29f44f7e5c6 # v1.30.0
+        uses: https://github.com/cargo-bins/cargo-binstall@7798e8ee46eeeed4ee36147331e6e758adb40222 # v1.31.0
 
       - name: Install sqlx-cli
         run: cargo binstall --no-confirm --locked --disable-strategies compile sqlx-cli@0.9.1
